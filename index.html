@@ -890,18 +890,53 @@ function parseTimeHour(str){
 function parseRows(rows){
   const _newDates = new Set();
   const _newOrders = [];
+
+  // --- Rilevamento dinamico delle colonne per nome (riga 2, indice 1) ---
+  // Supporta formati diversi dell'export (con/senza colonne extra)
+  const hdr = rows[1] || [];
+  function findCol(names){
+    for(let ci=0;ci<hdr.length;ci++){
+      const v=hdr[ci]?String(hdr[ci]).trim().replace(/\xa0/g,'').toLowerCase():'';
+      for(const n of names){ if(v===n.toLowerCase()) return ci; }
+    }
+    return -1;
+  }
+  const CI = {
+    orderNum : findCol(["Numero d'ordine","Numero d ordine"]),
+    ritiroDa : findCol(["Ritiro da"]),
+    consegnaA: findCol(["Consegna a"]),
+    autista  : findCol(["Autista"]),
+    totale   : findCol(["Totale"]),
+    payMethod: findCol(["Metodo di pagamento","Metodo pagamento"]),
+    tariffa  : findCol(["Tariffa di consegna","Tariffa consegna"]),
+    km       : findCol(["Distanza   (km)","Distanza  (km)","Distanza (km)","Distanza"]),
+    reqDate  : findCol(["Requested Delivery Date"]),
+    reqTime  : findCol(["Requested Delivery Time"]),
+    status   : findCol(["Redrop order","Status","Stato"]),
+  };
+  // Fallback agli indici storici se il nome non trovato
+  if(CI.orderNum<0) CI.orderNum=2;
+  if(CI.ritiroDa<0) CI.ritiroDa=3;
+  if(CI.consegnaA<0) CI.consegnaA=5;
+  if(CI.autista<0)   CI.autista=7;
+  if(CI.totale<0)    CI.totale=9;
+  if(CI.payMethod<0) CI.payMethod=10;
+  if(CI.tariffa<0)   CI.tariffa=11;
+  if(CI.km<0)        CI.km=14;
+  if(CI.reqDate<0)   CI.reqDate=18;
+  if(CI.reqTime<0)   CI.reqTime=17;
+
   for(let i=2;i<rows.length;i++){
     const r=rows[i];
-    if(!r||!r[7]) continue;
-    const name=String(r[7]).trim();
-    if(!name || name.length < 2 || /^[-–—]+$/.test(name)) continue;
-    // Col S (idx 18) = Requested Delivery Date
-    const dateRaw=r[18]||r[0]||null;
+    if(!r||r[CI.autista]===null||r[CI.autista]===undefined) continue;
+    const name=String(r[CI.autista]).trim();
+    if(!name || name.length < 2 || /^[-–—]+$/.test(name) || !isNaN(Number(name))) continue;
+    // Data: prova Requested Delivery Date, poi col A (r[0])
+    const dateRaw=r[CI.reqDate]||r[0]||null;
     if(!dateRaw) continue;
     const dateObj=parseDate(dateRaw);
     if(!dateObj||isNaN(dateObj)) continue;
 
-    if(!name || name.length < 2 || name === '--' || name === '-') continue;
     if(!D[name]) D[name]={
       orders:[],
       mezzo:{},
@@ -910,11 +945,9 @@ function parseRows(rows){
     };
 
     const dateStr=fmtDate(dateObj);
-    // Col K (r[10]) = modalità pagamento (CASH/CARD/N/A)
-    // Col L (r[11]) = tariffa di consegna (€)
-    const _rawPay=r[10]?String(r[10]).trim().toUpperCase():'N/A';
+    const _rawPay=r[CI.payMethod]?String(r[CI.payMethod]).trim().toUpperCase():'N/A';
     const payMethod=_rawPay.includes('CASH')?'CASH':_rawPay.includes('CARD')?'CARD':'N/A';
-    const orderNumRaw = r[2]!==null&&r[2]!==undefined ? String(r[2]).trim() : '';
+    const orderNumRaw = r[CI.orderNum]!==null&&r[CI.orderNum]!==undefined ? String(r[CI.orderNum]).trim() : '';
     // Conta asterischi:
     //   *     = 1 ticket, 1 consegna
     //   **    = 2 ticket, 2 consegne
@@ -942,20 +975,22 @@ function parseRows(rows){
     const order={
       id: Date.now()+'_'+i+'_'+Math.random(),
       date:dateObj, dateStr,
-      timeRaw:r[17]?String(r[17]).trim():'—',
-      timeHour:parseTimeHour(r[17]?String(r[17]):''),
+      timeRaw:r[CI.reqTime]?String(r[CI.reqTime]).trim():'—',
+      timeHour:parseTimeHour(r[CI.reqTime]?String(r[CI.reqTime]):''),
       dayEn:dayFromDateStr(fmtDate(dateObj)),
       orderNum:orderNumRaw,
       isTicket, ticketCount, ticketConsegne,
-      ritiroDa:r[3]?String(r[3]).trim():'—',
-      consegnaA:r[5]?String(r[5]).trim():'—',
+      ritiroDa:r[CI.ritiroDa]?String(r[CI.ritiroDa]).trim():'—',
+      consegnaA:r[CI.consegnaA]?String(r[CI.consegnaA]).trim():'—',
       payMethod, isCash:payMethod==='CASH',
-      total:parseFloat(r[9])||0,
-      tariffaConsegna:parseFloat(r[11])||0,  // Col L = tariffa di consegna
-      fee:parseFloat(r[11])||0,
-      km:parseFloat(r[14])||0,
+      total:parseFloat(r[CI.totale])||0,
+      tariffaConsegna:parseFloat(r[CI.tariffa])||0,
+      fee:parseFloat(r[CI.tariffa])||0,
+      km:parseFloat(r[CI.km])||0,
       status:(()=>{
-        const st=r[38]?String(r[38]).trim():'—';
+        // Cerca Redrop order o status nell'ultima colonna disponibile
+        const stIdx = CI.status>=0 ? CI.status : (r.length-1);
+        const st=r[stIdx]?String(r[stIdx]).trim():'—';
         const map={'Consegnato':'Delivered','Annullato':'Cancelled','In attesa':'Pending','Cancellato':'Cancelled'};
         return map[st]||st;
       })(),
