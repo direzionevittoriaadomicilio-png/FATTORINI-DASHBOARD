@@ -910,8 +910,9 @@ function parseRows(rows){
     payMethod: findCol(["Metodo di pagamento","Metodo pagamento"]),
     tariffa  : findCol(["Tariffa di consegna","Tariffa consegna"]),
     km       : findCol(["Distanza   (km)","Distanza  (km)","Distanza (km)","Distanza"]),
-    reqDate  : findCol(["Requested Delivery Date"]),
-    reqTime  : findCol(["Requested Delivery Time"]),
+    reqDate  : findCol(["Requested Delivery Date","Data consegna richiesta"]),
+    // Orario di riferimento turno = col R storica = orario di RITIRO richiesto
+    reqTime  : findCol(["Requested Pickup Time","Orario ritiro richiesto"]),
     status   : findCol(["Redrop order","Status","Stato"]),
   };
   // Fallback agli indici storici se il nome non trovato
@@ -1017,12 +1018,15 @@ function parseRows(rows){
   _newOrders.forEach(({name,order})=>{
     const isRealOrderNum = order.orderNum && !order.isTicket && order.orderNum !== '€ NS' && order.orderNum !== '*€' && !isNaN(order.orderNum);
     // Doppia consegna: stesso ordine, stesso indirizzo, ma tariffa K=0 sul secondo → entrambe contate
-    // Duplicato vero: stesso ordine + stessa data + stessa tariffa K → salta (upload stesso file)
+    // Duplicato vero = riga IDENTICA: stesso ordine + data + tariffa K + cliente + totale.
+    // (Stesso numero ordine ma cliente/totale diversi = due consegne distinte, vanno contate entrambe)
     const exists = isRealOrderNum && D[name].orders.some(o=>
       !o.deleted &&
       o.orderNum          === order.orderNum &&
       o.dateStr           === order.dateStr  &&
-      (o.tariffaConsegna||0) === (order.tariffaConsegna||0)  // tariffa diversa = doppia consegna
+      (o.tariffaConsegna||0) === (order.tariffaConsegna||0) &&
+      (o.consegnaA||'')   === (order.consegnaA||'') &&
+      (o.total||0)        === (order.total||0)
     );
     if(!exists) D[name].orders.push(order);
   });
