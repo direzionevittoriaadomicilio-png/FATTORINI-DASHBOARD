@@ -32,6 +32,14 @@ aside{width:195px;min-width:195px;background:var(--surf);border-right:1px solid 
 .drv-btn.on{background:var(--acc);color:#000;font-weight:600}
 .drv-av{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0}
 .drv-btn.on .drv-av{background:rgba(0,0,0,.15)!important}
+/* Pallino rosso: settimane da contare (cash) */
+.drv-dot{display:inline-flex;align-items:center;justify-content:center;min-width:9px;height:9px;border-radius:9px;background:#dc2626;color:#fff;font-size:9px;font-weight:700;font-style:normal;line-height:1;flex-shrink:0;padding:0}
+.drv-dot.n{min-width:16px;height:16px;padding:0 4px;font-size:10px}
+/* Spunta conteggio settimanale */
+.wk-chk{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;cursor:pointer;vertical-align:middle}
+.wk-chk input{width:16px;height:16px;cursor:pointer;accent-color:#16a34a;margin:0}
+.wk-chk.todo{box-shadow:0 0 0 2px #dc2626 inset;background:rgba(220,38,38,.08)}
+.wk-warn{margin-left:6px;font-size:10px;padding:2px 7px;border-radius:10px;border:1px solid #d97706;background:rgba(217,119,6,.12);color:#b45309;cursor:pointer;font-family:inherit;vertical-align:middle}
 
 main{flex:1;padding:22px 26px;overflow-x:hidden}
 
@@ -239,6 +247,8 @@ tbody tr:hover td{background:rgba(255,255,255,.01)}
 @media(max-width:600px){
   aside{width:60px!important;min-width:60px!important;padding:8px 4px}
   .drv-btn span{display:none}
+  .drv-btn{position:relative}
+  .drv-btn .drv-dot{position:absolute;top:2px;right:6px}
   .drv-btn .drv-av{width:32px;height:32px;font-size:11px}
   .aside-title{display:none}
   #btnTurni span, #btnGlobal span{display:none}
@@ -570,7 +580,7 @@ tbody tr:hover td{background:rgba(255,255,255,.01)}
             <thead><tr>
               <th>Settimana</th><th>Lun</th><th>Mar</th><th>Mer</th><th>Gio</th><th>Ven</th><th>Sab</th><th>Dom</th>
               <th>Cons. (tot.)</th><th>Bonus★</th><th>🎫 Ticket</th><th>🌅</th><th>🌙</th>
-              <th>Attese</th><th>Extra</th><th>Bonus €</th><th>Cash ord.</th><th>💵 Cash €</th>
+              <th>Attese</th><th>Extra</th><th>Bonus €</th><th>Cash ord.</th><th>💵 Cash €</th><th title="Spunta quando hai fatto il conteggio cash della settimana (lun–dom)">✓ Contata</th>
             </tr></thead>
             <tbody id="wBody"></tbody>
           </table></div>
@@ -1082,6 +1092,63 @@ function getMonths(name){return[...new Set(activeOrders(name).map(o=>o.monthKey)
 function getDays(name,mk){return[...new Set(activeOrders(name).filter(o=>o.monthKey===mk).map(o=>o.dateStr))].sort((a,b)=>parseDateStr(a)-parseDateStr(b))}
 
 // ── SIDEBAR ──
+// ── CONTEGGIO SETTIMANALE CASH (settimana lun–dom) ──
+// Le settimane che finiscono entro questa data sono considerate già contate
+const WEEK_DONE_CUTOFF = '2026-12-06';
+function isoKey(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function weekKeyOfDateStr(ds){ // "DD/MM/YYYY" → lunedì della settimana come "YYYY-MM-DD"
+  const d=parseDateStr(ds); d.setDate(d.getDate()-((d.getDay()+6)%7)); return isoKey(d);
+}
+function weekSunday(key){const[y,m,d]=key.split('-').map(Number);return new Date(y,m-1,d+6)}
+function weekRangeLabel(key){
+  const[y,m,d]=key.split('-').map(Number);
+  const a=new Date(y,m-1,d),b=new Date(y,m-1,d+6);
+  const f=x=>String(x.getDate()).padStart(2,'0')+'/'+String(x.getMonth()+1).padStart(2,'0');
+  return 'lun '+f(a)+' – dom '+f(b);
+}
+function todayMidnight(){const t=new Date();t.setHours(0,0,0,0);return t}
+function weekCash(name,key){ // cash dell'intera settimana lun–dom (anche a cavallo di due mesi)
+  return Math.round(activeOrders(name)
+    .filter(o=>(o.isCash||o.payMethod==='CASH')&&weekKeyOfDateStr(o.dateStr)===key)
+    .reduce((a,o)=>a+(o.fee||0),0)*100)/100;
+}
+function weekIsDone(name,key){
+  const wd=D[name]&&D[name].weekDone;
+  if(wd&&Object.prototype.hasOwnProperty.call(wd,key)) return !!wd[key];
+  return isoKey(weekSunday(key))<=WEEK_DONE_CUTOFF;
+}
+// Settimane concluse (domenica passata), con almeno un ordine del fattorino, non ancora spuntate
+function pendingWeeks(name){
+  if(!D[name]) return [];
+  const today=todayMidnight(), keys=new Set();
+  activeOrders(name).forEach(o=>{ if(o.dateStr) keys.add(weekKeyOfDateStr(o.dateStr)); });
+  return [...keys].filter(k=>weekSunday(k)<today&&!weekIsDone(name,k)).sort();
+}
+function toggleWeekDone(key,checked){
+  if(!cur||!D[cur]) return;
+  if(!D[cur].weekDone) D[cur].weekDone={};
+  D[cur].weekDone[key]=checked?{cash:weekCash(cur,key),ts:Date.now()}:false;
+  autoSaveToLocalStorage();
+  renderSidebar(); renderWeekly();
+  showToast(checked?('✅ Conteggio '+weekRangeLabel(key)+' segnato'):('↩️ Conteggio '+weekRangeLabel(key)+' riaperto'));
+}
+function reconfirmWeekCash(key){
+  if(!cur||!D[cur]||!D[cur].weekDone) return;
+  D[cur].weekDone[key]={cash:weekCash(cur,key),ts:Date.now()};
+  autoSaveToLocalStorage();
+  renderSidebar(); renderWeekly();
+  showToast('✅ Importo cash aggiornato');
+}
+function openPendingWeeks(name){ // click sul pallino: apre Settimanale alla prima settimana da contare
+  const pw=pendingWeeks(name); if(!pw.length) return;
+  selectDriver(name);
+  const first=activeOrders(name).find(o=>weekKeyOfDateStr(o.dateStr)===pw[0]);
+  if(first&&first.monthKey) curMon=first.monthKey;
+  setTab('W');
+}
+// Se la pagina resta aperta oltre la mezzanotte della domenica, aggiorna i pallini al ritorno sulla scheda
+doc.addEventListener('visibilitychange',()=>{ if(!doc.hidden&&Object.keys(D).length) renderSidebar(); });
+
 function renderSidebar(){
   const list=doc.getElementById('drvList');
   list.innerHTML='';
@@ -1097,8 +1164,10 @@ function renderSidebar(){
     if(isSb) btn.style.opacity='0.55';
     const initials=name.split(' ').map(w=>w[0]).join('').substring(0,2).toUpperCase();
     const col=COLORS[i%COLORS.length];
+    const pwN=pendingWeeks(name).length;
+    const dotHtml=pwN?`<i class="drv-dot${pwN>1?' n':''}" title="${pwN===1?'1 settimana':pwN+' settimane'} da contare (cash)">${pwN>1?pwN:''}</i>`:'';
     btn.innerHTML=`<div class="drv-av" style="background:${col}22;color:${col}">${initials}</div>`+
-      `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${name}${isSb?' <span style="font-size:9px;color:var(--dim)">(standby)</span>':''}</span>`+
+      `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${name}${isSb?' <span style="font-size:9px;color:var(--dim)">(standby)</span>':''}</span>`+dotHtml+
       `<span class="drv-sb" title="${isSb?'Riattiva':'Metti in standby'}" style="opacity:0;font-size:11px;padding:0 2px;color:var(--dim);line-height:1">${isSb?'▶':'⏸'}</span>`+
       `<span class="drv-merge" title="Unisci con altro fattorino" style="opacity:0;font-size:11px;padding:0 2px;color:var(--acc2);line-height:1">⇄</span>`+
       `<span class="drv-del" title="Elimina" style="opacity:0;font-size:13px;padding:0 2px;color:var(--acc3);line-height:1">✕</span>`;
@@ -1108,6 +1177,8 @@ function renderSidebar(){
     btn.querySelector('.drv-sb').onclick=ev=>{ev.stopPropagation();toggleStandby(name);};
     btn.querySelector('.drv-merge').onclick=ev=>{ev.stopPropagation();openMergeModal(name);};
     btn.onclick=()=>selectDriver(name);
+    const dotEl=btn.querySelector('.drv-dot');
+    if(dotEl) dotEl.onclick=ev=>{ev.stopPropagation();openPendingWeeks(name);};
     return btn;
   };
 
@@ -1694,6 +1765,17 @@ function renderWeekly(){
     const wTick=wd.reduce((a,d)=>a+(d.dayOrds||[]).reduce((b,o)=>b+(o.ticketCount||0),0),0);
     rtC+=wC;rtFP+=wFP;rtM+=wM;rtS+=wS;rtAt+=wAtt;rtEx+=wEx;rtBn+=wBn;rtCO+=wCO;rtCa+=wCa;
     rtCBonus+=wCBonus;rtTick+=wTick;
+    // Spunta "conteggio fatto" (settimana lun–dom, valida anche se a cavallo di due mesi)
+    const wkKey=weekKeyOfDateStr(wd[0].ds);
+    const wkDone=weekIsDone(cur,wkKey);
+    const wkRec=(D[cur].weekDone||{})[wkKey];
+    const wkFinished=weekSunday(wkKey)<todayMidnight();
+    const wkCashNow=weekCash(cur,wkKey);
+    const wkChanged=wkDone&&wkRec&&typeof wkRec.cash==='number'&&Math.abs(wkRec.cash-wkCashNow)>0.005;
+    const wkTitle=weekRangeLabel(wkKey)+' — cash settimana intera €'+wkCashNow.toFixed(2)+
+      (wkDone?(wkRec&&wkRec.ts?' · contata il '+new Date(wkRec.ts).toLocaleDateString('it-IT'):' · già contata'):(wkFinished?' · DA CONTARE':' · in corso'));
+    let wkCell=`<label class="wk-chk${!wkDone&&wkFinished?' todo':''}" title="${wkTitle}"><input type="checkbox" ${wkDone?'checked':''} onchange="toggleWeekDone('${wkKey}',this.checked)"></label>`;
+    if(wkChanged) wkCell+=`<button class="wk-warn" title="Contato €${wkRec.cash.toFixed(2)}, ora €${wkCashNow.toFixed(2)}. Clicca per confermare il nuovo importo" onclick="reconfirmWeekCash('${wkKey}')">⚠ modificato dopo il conteggio</button>`;
     const tr=doc.createElement('tr');
     tr.innerHTML=`
       <td><span class="b bb">Sett.${wk}</span></td>
@@ -1706,7 +1788,8 @@ function renderWeekly(){
       <td style="color:${wEx>0?'var(--grn)':'var(--dim)'}">+${wEx.toFixed(1)}</td>
       <td style="color:${wBn>0?'var(--grn)':'var(--dim)'}">${wBn>0?'€'+wBn.toFixed(2):'—'}</td>
       <td>${wCO>0?`<span class="b bca">${wCO}</span>`:'—'}</td>
-      <td style="color:var(--cash)">${wCa!==0?'<span style="color:'+(wCa<0?'var(--acc3)':'var(--cash)')+'">€'+wCa.toFixed(2)+'</span>':'—'}</td>`;
+      <td style="color:var(--cash)">${wCa!==0?'<span style="color:'+(wCa<0?'var(--acc3)':'var(--cash)')+'">€'+wCa.toFixed(2)+'</span>':'—'}</td>
+      <td style="white-space:nowrap">${wkCell}</td>`;
     tb.appendChild(tr);
   });
   const tot=doc.createElement('tr');tot.className='tr-tot';
@@ -1719,7 +1802,7 @@ function renderWeekly(){
     <td style="color:${rtEx>0?'var(--grn)':'var(--dim)'}">+${rtEx.toFixed(1)}</td>
     <td style="color:${rtBn>0?'var(--grn)':'var(--dim)'}">${rtBn>0?'€'+rtBn.toFixed(2):'—'}</td>
     <td>${rtCO>0?`<span class="b bca">${rtCO}</span>`:'—'}</td>
-    <td style="color:var(--cash)">${rtCa!==0?'<span style="color:'+(rtCa<0?'var(--acc3)':'var(--cash)')+'">€'+rtCa.toFixed(2)+'</span>':'—'}</td>`;
+    <td style="color:var(--cash)">${rtCa!==0?'<span style="color:'+(rtCa<0?'var(--acc3)':'var(--cash)')+'">€'+rtCa.toFixed(2)+'</span>':'—'}</td><td></td>`;
   tb.appendChild(tot);
 }
 
@@ -2545,6 +2628,7 @@ function serializeD(data){
       econ: data[name].econ,
       econHistory: data[name].econHistory||[],
       acconti: data[name].acconti || [],
+      weekDone: data[name].weekDone || {},
       standby: data[name].standby || false,
       orders: data[name].orders.map(o=>({
         ...o,
@@ -2572,6 +2656,7 @@ function deserializeD(raw){
       econ: Object.assign({mode:'giornata',importo:0,sogliaMat:12.5,sogliaMezzoMat:7,sogliaPomSera:20,sogliaSer:14,bonusEuro:1,note:'',turno:{matAz:0,matPr:0,mezzoMatAz:0,mezzoMatPr:0,pomAz:0,pomPr:0,serAz:0,serPr:0}}, raw[name].econ||{}),
       econHistory: raw[name].econHistory||[],
       acconti: raw[name].acconti || [],
+      weekDone: raw[name].weekDone || {},
       standby: raw[name].standby === true,
       orders: (raw[name].orders||[]).map(o=>{
         const dateObj = o.date ? new Date(o.date) : new Date();
@@ -3771,6 +3856,12 @@ function confirmMerge(){
     if(!D[into].acconti) D[into].acconti = [];
     D[into].acconti.push(a);
   });
+
+  // Sposta flag conteggi settimanali (senza sovrascrivere quelli già presenti)
+  if(D[from].weekDone){
+    if(!D[into].weekDone) D[into].weekDone = {};
+    Object.entries(D[from].weekDone).forEach(([k,v])=>{ if(!(k in D[into].weekDone)) D[into].weekDone[k]=v; });
+  }
 
   // Elimina il vecchio
   delete D[from];
